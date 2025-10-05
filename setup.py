@@ -20,6 +20,7 @@ setup(
     ],
     extras_require={
         "js": ["esprima>=4.0.0"],
+        "sql": ["sqlparse>=0.4.0"],
     },
     entry_points={
         "console_scripts": [

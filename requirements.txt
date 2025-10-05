@@ -7,3 +7,6 @@ redis>=4.2.0,<5.0.0
 
 # Optional: JavaScript/TypeScript parsing support
 esprima>=4.0.0
+
+# Optional: SQL parsing support
+sqlparse>=0.4.0

@@ -38,8 +38,9 @@ A Model Context Protocol (MCP) server that provides intelligent code context man
 ## 🚀 Key Features
 
 ### Multi-Language Code Indexing
-- **Supported Languages**: Python (AST-based), JavaScript, TypeScript (esprima-based)
+- **Supported Languages**: Python (AST-based), JavaScript, TypeScript (esprima-based), SQL (sqlparse-based)
 - **Entity Extraction**: Functions, classes, imports, exports with precise location data
+- **SQL Support**: Tables, views, functions, procedures, and complex queries
 - **Semantic Embeddings**: Uses sentence-transformers for understanding code semantics
 
 ### Intelligent Semantic Search
@@ -209,6 +210,11 @@ CREATE TABLE indexed_files (
 - Extracts: functions, classes, imports, exports
 - Supports modern JS features (arrow functions, async/await)
 
+#### SQL Files
+- Uses `sqlparse` library for SQL statement parsing
+- Extracts: tables, views, functions, procedures, and complex queries
+- Supports CREATE, SELECT, and other SQL statement types
+
 ### Search Algorithm
 - Query embedding generation using sentence-transformers
 - KNN search with configurable top-k results
@@ -237,6 +243,8 @@ source venv/bin/activate  # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 # Optional: for JS/TS support
 pip install esprima
+# Optional: for SQL support
+pip install sqlparse
 ```
 
 3. **Start Redis**:
@@ -445,6 +453,9 @@ pip install numpy sentence-transformers redis
 
 # Install optional JS/TS support
 pip install esprima
+
+# Install optional SQL support
+pip install sqlparse
 ```
 
 **Poor Search Results**:

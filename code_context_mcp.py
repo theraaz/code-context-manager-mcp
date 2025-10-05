@@ -34,14 +34,22 @@ try:
     from redis.commands.search.field import VectorField, TextField
     from redis.commands.search.indexDefinition import IndexDefinition, IndexType
     from redis.commands.search.query import Query
-    import esprima
 except ImportError as e:
     logger.error(f"Missing required library: {e}")
-    # Exit if core dependencies are missing, especially Redis and SBERT
-    if 'redis' in str(e) or 'sentence_transformers' in str(e):
-        sys.exit(1)
+    sys.exit(1)
+
+# Optional imports
+try:
+    import esprima
+except ImportError:
     esprima = None
-    logger.warning(f"Optional library missing: {e}")
+    logger.warning("Optional library missing: esprima (JavaScript/TypeScript support)")
+
+try:
+    import sqlparse
+except ImportError:
+    sqlparse = None
+    logger.warning("Optional library missing: sqlparse (SQL support)")
 
 # Import MCP components
 from mcp.server.models import InitializationOptions
@@ -94,7 +102,12 @@ class FileContext:
 class CodeParser:
     def detect_language(self, file_path: str) -> Optional[str]:
         ext = Path(file_path).suffix.lower()
-        return {'.py': 'python', '.js': 'javascript', '.ts': 'typescript'}.get(ext)
+        return {
+            '.py': 'python',
+            '.js': 'javascript',
+            '.ts': 'typescript',
+            '.sql': 'sql'
+        }.get(ext)
 
     def parse_file(self, file_path: str, content: str) -> Optional[FileContext]:
         language = self.detect_language(file_path)
@@ -114,6 +127,14 @@ class CodeParser:
                     entities=[], summary=f"File in {language} (parser not available)", file_hash=file_hash
                 )
             return self._parse_javascript_file(file_path, content, file_stats, file_hash)
+        elif language == 'sql':
+            if sqlparse is None:
+                return FileContext(
+                    file_path=file_path, language=language, size=file_stats.st_size,
+                    last_modified=file_stats.st_mtime, imports=[], exports=[],
+                    entities=[], summary=f"File in {language} (parser not available)", file_hash=file_hash
+                )
+            return self._parse_sql_file(file_path, content, file_stats, file_hash)
         else:
             # Dummy for other languages
             return FileContext(
@@ -334,6 +355,135 @@ class CodeParser:
             summary=summary,
             file_hash=file_hash
         )
+
+    def _parse_sql_file(self, file_path: str, content: str, file_stats: os.stat_result, file_hash: str) -> FileContext:
+        """Parse SQL file and extract entities like tables, views, functions, etc."""
+        try:
+            # Parse the SQL content
+            parsed = sqlparse.parse(content)
+        except Exception as e:
+            return FileContext(
+                file_path=file_path, language='sql', size=file_stats.st_size,
+                last_modified=file_stats.st_mtime, imports=[], exports=[],
+                entities=[], summary=f"SQL parse error: {e}", file_hash=file_hash
+            )
+
+        entities = []
+        imports = []  # SQL doesn't have imports in the same way
+        exports = []  # SQL doesn't have exports
+
+        for statement in parsed:
+            if statement.get_type() is None:
+                continue
+
+            stmt_type = statement.get_type()
+            stmt_content = str(statement).strip()
+
+            # Extract different SQL entities
+            if stmt_type in ['CREATE', 'CREATE OR REPLACE']:
+                entity = self._extract_sql_create_entity(statement, stmt_content, file_path)
+                if entity:
+                    entities.append(entity)
+            elif stmt_type == 'SELECT':
+                # For complex SELECT statements, we might want to index them as queries
+                entity = CodeEntity(
+                    name=f"query_{len(entities)}",
+                    type='query',
+                    file_path=file_path,
+                    start_line=getattr(statement, 'start_line', 0),
+                    end_line=getattr(statement, 'end_line', getattr(statement, 'start_line', 0)),
+                    signature="SELECT query",
+                    content=stmt_content,
+                    docstring='',
+                    dependencies=[]
+                )
+                entities.append(entity)
+
+        summary = f"SQL file with {len(entities)} entities"
+
+        return FileContext(
+            file_path=file_path,
+            language='sql',
+            size=file_stats.st_size,
+            last_modified=file_stats.st_mtime,
+            imports=imports,
+            exports=exports,
+            entities=entities,
+            summary=summary,
+            file_hash=file_hash
+        )
+
+    def _extract_sql_create_entity(self, statement, content: str, file_path: str) -> Optional[CodeEntity]:
+        """Extract entity information from CREATE statements."""
+        content_upper = content.upper()
+
+        # Find the object type and name
+        if 'CREATE TABLE' in content_upper:
+            # Extract table name
+            match = re.search(r'CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`\'"]?(\w+)["`\'"]?', content, re.IGNORECASE)
+            if match:
+                table_name = match.group(1)
+                return CodeEntity(
+                    name=table_name,
+                    type='table',
+                    file_path=file_path,
+                    start_line=getattr(statement, 'start_line', 0),
+                    end_line=getattr(statement, 'end_line', getattr(statement, 'start_line', 0)),
+                    signature=f"CREATE TABLE {table_name}",
+                    content=content,
+                    docstring='',
+                    dependencies=[]
+                )
+
+        elif 'CREATE VIEW' in content_upper:
+            match = re.search(r'CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+["`\'"]?(\w+)["`\'"]?', content, re.IGNORECASE)
+            if match:
+                view_name = match.group(1)
+                return CodeEntity(
+                    name=view_name,
+                    type='view',
+                    file_path=file_path,
+                    start_line=getattr(statement, 'start_line', 0),
+                    end_line=getattr(statement, 'end_line', getattr(statement, 'start_line', 0)),
+                    signature=f"CREATE VIEW {view_name}",
+                    content=content,
+                    docstring='',
+                    dependencies=[]
+                )
+
+        elif 'CREATE FUNCTION' in content_upper or 'CREATE OR REPLACE FUNCTION' in content_upper:
+            match = re.search(r'CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+["`\'"]?(\w+)\s*\(', content, re.IGNORECASE)
+            if match:
+                func_name = match.group(1)
+                return CodeEntity(
+                    name=func_name,
+                    type='function',
+                    file_path=file_path,
+                    start_line=getattr(statement, 'start_line', 0),
+                    end_line=getattr(statement, 'end_line', getattr(statement, 'start_line', 0)),
+                    signature=f"CREATE FUNCTION {func_name}",
+                    content=content,
+                    docstring='',
+                    dependencies=[]
+                )
+
+        elif 'CREATE PROCEDURE' in content_upper:
+            match = re.search(r'CREATE\s+(?:OR\s+REPLACE\s+)?PROCEDURE\s+["`\'"]?(\w+)["`\'"]?', content, re.IGNORECASE)
+            if match:
+                proc_name = match.group(1)
+                return CodeEntity(
+                    name=proc_name,
+                    type='procedure',
+                    file_path=file_path,
+                    start_line=getattr(statement, 'start_line', 0),
+                    end_line=getattr(statement, 'end_line', getattr(statement, 'start_line', 0)),
+                    signature=f"CREATE PROCEDURE {proc_name}",
+                    content=content,
+                    docstring='',
+                    dependencies=[]
+                )
+
+        return None
 
 
 # --- VectorStore Class (Refactored for RedisSearch KNN) ---
