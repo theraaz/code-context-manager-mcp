@@ -1,0 +1,9 @@
+# requirements.txt
+# Core dependencies
+mcp>=1.0.0
+numpy>=1.21.0
+sentence-transformers>=2.2.0
+redis>=4.2.0,<5.0.0
+
+# Optional: JavaScript/TypeScript parsing support
+esprima>=4.0.0
